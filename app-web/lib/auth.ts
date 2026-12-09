@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { createHmac } from "crypto";
+import { createHmac, timingSafeEqual } from "crypto";
 import type { NivelAcesso, Sessao } from "./types";
 
 export const COOKIE_NAME = "gct_session";
@@ -33,7 +33,10 @@ function assinar(payload: string): string {
   return createHmac("sha256", SECRET).update(payload).digest("base64url");
 }
 
-/** Cria o valor do cookie de sessão: base64url(payload).assinatura */
+/** Cria o valor do cookie de sessão: base64url(payload).assinatura.
+ * Sessão stateless: o token carrega os dados e a assinatura HMAC com
+ * SESSION_SECRET, então vale em qualquer instância do servidor sem
+ * precisar de tabela de sessões nem de nada guardado em memória. */
 export function criarSessao(sessao: Sessao): string {
   const payload = Buffer.from(
     JSON.stringify({ ...sessao, exp: Date.now() + 12 * 60 * 60 * 1000 }),
@@ -46,7 +49,10 @@ export function lerSessao(valor: string | undefined | null): Sessao | null {
   if (!valor) return null;
   const [payload, assinatura] = valor.split(".");
   if (!payload || !assinatura) return null;
-  if (assinar(payload) !== assinatura) return null;
+  const esperado = assinar(payload);
+  const a = Buffer.from(assinatura, "utf8");
+  const b = Buffer.from(esperado, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
     const dados = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Sessao & {
       exp: number;
